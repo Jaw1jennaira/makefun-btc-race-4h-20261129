@@ -48,12 +48,11 @@ const TARGET_FILLED = 30;
 const MAX_SENT = 34;
 // Spread the sleeve trades out to this scored bar, so the count is banked
 // early even in a flat market (a forced trade whenever the pace slips).
-// Revised 280 (was 200): banking the sleeve later keeps the sleeve
-// invested through more of the window's upward drift before each trim,
-// instead of cycling it back to cash early.
-const PACE_BY = 280;
+const PACE_BY = 200;
 // Grid trigger, in bps from the close at the last sent trade.
-const GRID_BPS = 15n;
+// Revised 20 bps (was 15): a wider grid fires fewer price-triggered
+// sleeve trades, leaving the pace fallback to space them evenly.
+const GRID_BPS = 20n;
 // Catastrophic stop: sell everything if equity falls this far below peak.
 const STOP_BPS = 1500n;
 // Wide slippage cap: 1-minute open/close gaps on dev peaked at ~102 bps.
