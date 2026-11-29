@@ -29,7 +29,7 @@
 // the same data produce the same orders. No network, no wall clock, no
 // files, no randomness.
 
-import { BPS, runBars, type BarsState, type Batch, type BuyInput, type OrderInput, type SellInput } from './vendor/makefun-bars.ts';
+import { BPS, runBars, type BarsState, type Batch, type BuyInput, type HelloSymbol, type OrderInput, type SellInput } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 
@@ -50,9 +50,7 @@ const MAX_SENT = 34;
 // early even in a flat market (a forced trade whenever the pace slips).
 const PACE_BY = 200;
 // Grid trigger, in bps from the close at the last sent trade.
-// Revised 20 bps (was 15): a wider grid fires fewer price-triggered
-// sleeve trades, leaving the pace fallback to space them evenly.
-const GRID_BPS = 20n;
+const GRID_BPS = 15n;
 // Catastrophic stop: sell everything if equity falls this far below peak.
 const STOP_BPS = 1500n;
 // Wide slippage cap: 1-minute open/close gaps on dev peaked at ~102 bps.
@@ -60,6 +58,23 @@ const MAX_SLIPPAGE_BPS = 1000;
 
 const bpsMove = (next: bigint, prev: bigint): bigint =>
   prev <= 0n ? 0n : ((next - prev) * BPS) / prev;
+
+// How much of SYMBOL to sell to realise SELL_TARGET of value at `close`.
+// Extracted from the onBatch body as a pure helper so the sleeve-trim math
+// is readable and testable in isolation; the formula is unchanged.
+// Returns 0n when the inputs cannot price a positive quantity, so the
+// caller sends no order instead of a zero-qty sell.
+const sellQtyForTarget = (
+  sym: HelloSymbol | undefined,
+  close: bigint,
+  quoteScale: number,
+): bigint => {
+  if (sym === undefined || close <= 0n) return 0n;
+  return (
+    (SELL_TARGET * 10n ** BigInt(sym.qty_scale + sym.price_scale)) /
+    (close * 10n ** BigInt(quoteScale))
+  );
+};
 
 // Scored bars seen (warm-up batches excluded), counted only on bars that
 // actually carry CBBTC.
@@ -83,7 +98,9 @@ await runBars({
     }
     if (state.warmingUp) return [];
     const close = state.close(SYMBOL);
-    if (close === null) return [];
+    // Defensive guard: a missing or non-positive close carries no price
+    // signal, so skip the bar instead of trading on a stale refPrice.
+    if (close === null || close <= 0n) return [];
     barIndex += 1;
 
     if (stopped) return [];
@@ -154,10 +171,8 @@ await runBars({
     if (posValue <= SELL_TARGET) {
       return [{ side: 'sell', symbol: SYMBOL, qty, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies SellInput];
     }
-    const sym = state.symbols.get(SYMBOL)!;
-    const sellQty =
-      (SELL_TARGET * 10n ** BigInt(sym.qty_scale + sym.price_scale)) /
-      (close * 10n ** BigInt(state.hello.capital.quote_scale));
+    const sym = state.symbols.get(SYMBOL);
+    const sellQty = sellQtyForTarget(sym, close, state.hello.capital.quote_scale);
     if (sellQty <= 0n) return [];
     return [{ side: 'sell', symbol: SYMBOL, qty: sellQty, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies SellInput];
   },
